@@ -22,6 +22,16 @@ import {bySlug, subjects} from './tools';
 type PersonaResult = {applied?: boolean; name?: string; reason?: string; sources?: {title: string; url: string; origin: string}[]};
 type Diagram = {mermaid: string; notes: string; kind: string; abstained: boolean; message?: string; sources?: {source: string; page: string | number}[]};
 type Result = {tool: string; title: string; answer: string; subject: string; level?: string; board?: string; paper?: Paper; persona?: PersonaResult; diagram?: Diagram; grounding?: Grounding; report?: Report};
+// A turn restored from the server. Only the text is stored, so a restored
+// exchange has no grounding badge, figures or persona note — those belong to
+// the live response and are not worth persisting.
+type SavedTurn = {role: string; message: string};
+
+// Ask and Guided learning are the two tools that hold a conversation: they are
+// the ones whose turns the backend records, and the only ones where "explain
+// that again" means anything. Revision notes, past papers, a practice paper and
+// a study map each answer one self-contained request.
+const CONVERSATIONAL = ['ask', 'socratic'];
 
 const suggestions: Record<string, string[]> = {
   physics: ['Explain the principle of superposition.', 'How does an electric field differ from potential?', 'Derive the lens maker’s formula.'],
@@ -72,6 +82,7 @@ function toMath(text: string): string {
 export default function StudyTool({slug}: {slug: string}) {
   const tool = bySlug(slug)!;
   const active = tool.id;
+  const conversational = CONVERSATIONAL.includes(active);
 
   const [subject, setSubject] = useState('physics');
   const [personaId, setPersonaId] = useState('');
@@ -91,9 +102,16 @@ export default function StudyTool({slug}: {slug: string}) {
   const [error, setError] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [history, setHistory] = useState<Result[]>([]);
+  // The conversation, oldest first: exchanges answered in this visit.
+  const [thread, setThread] = useState<Result[]>([]);
+  // Earlier exchanges for this course, read back from the server on load.
+  const [saved, setSaved] = useState<SavedTurn[]>([]);
+  const [followUp, setFollowUp] = useState('');
+  const [clearing, setClearing] = useState(false);
   const [copied, setCopied] = useState(false);
   const student = useRef('');
   const output = useRef<HTMLElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -109,13 +127,44 @@ export default function StudyTool({slug}: {slug: string}) {
     return () => controller.current?.abort();
   }, []);
 
-  async function submit(event: FormEvent) {
+  // Bring the conversation back on load, and swap it when the course changes.
+  // Turns are stored per subject/year/board, so each course is its own thread:
+  // changing subject should not look like the model forgot what was said, and
+  // should not carry physics turns into a biology answer.
+  useEffect(() => {
+    if (!conversational || !studentId) return;
+    let cancelled = false;
+    setThread([]); setResult(null); setSaved([]);
+    (async () => {
+      try {
+        const response = await fetch('/api/modules/profile', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({student_id: studentId, subject, level, board}),
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!cancelled && Array.isArray(data.history)) setSaved(data.history);
+      } catch { /* an unreachable backend is already reported when asking */ }
+    })();
+    return () => { cancelled = true; };
+  }, [conversational, studentId, subject, level, board]);
+
+  function submit(event: FormEvent) {
     event.preventDefault();
+    void run(question.trim());
+  }
+
+  // `asked` is the question for this turn: the form's box for a first question,
+  // the follow-up composer's for every one after it.
+  async function run(asked: string) {
     if (busy) return;
-    setBusy(true); setError(''); setResult(null); setCopied(false);
+    // A conversation keeps its earlier answers on screen; the one-shot tools
+    // still replace their single result.
+    setBusy(true); setError(''); setCopied(false);
+    if (!conversational) setResult(null);
     controller.current = new AbortController();
     const payload: Record<string, unknown> = {student_id: student.current, subject, level, board};
-    if (active === 'ask' || active === 'socratic') { payload.question = question.trim(); payload.chapter = chapter.trim() || null; payload.language = language; payload.depth = depth; }
+    if (active === 'ask' || active === 'socratic') { payload.question = asked; payload.chapter = chapter.trim() || null; payload.language = language; payload.depth = depth; }
     if (['ask', 'socratic', 'summary'].includes(active)) payload.persona_id = personaId || null;
     if (active === 'summary') { payload.chapter = chapter.trim(); payload.summary_type = format; }
     if (active === 'mock-paper') payload.total_marks = marks;
@@ -130,7 +179,7 @@ export default function StudyTool({slug}: {slug: string}) {
         if (!data.abstained && !data.mermaid) throw new Error('No study map was returned. Please try a narrower topic.');
       } else if (typeof answer !== 'string' || !answer.trim()) throw new Error('No answer was returned. Please try again.');
       const title = isDiagram ? (topic.trim() || tool.label)
-        : question.trim() && (active === 'ask' || active === 'socratic') ? question.trim()
+        : asked && (active === 'ask' || active === 'socratic') ? asked
         : chapter.trim() && active === 'summary' ? chapter.trim() : tool.label;
       const entry = {tool: tool.label, title, answer, subject, level, board, paper: data.paper, persona: data.persona, grounding: data.grounding, diagram: isDiagram ? data as Diagram : undefined,
         // Past-paper review returns a structured report alongside the markdown
@@ -140,7 +189,16 @@ export default function StudyTool({slug}: {slug: string}) {
       setRevision(v => v + 1);
       setResult(entry);
       setHistory(previous => [entry, ...previous].slice(0, 8));
-      setTimeout(() => output.current?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50);
+      if (conversational) {
+        setThread(previous => [...previous, entry]);
+        setFollowUp('');
+        setQuestion('');
+        // Land on the new answer and the composer under it, not at the top of
+        // a thread the student has already read.
+        setTimeout(() => foot.current?.scrollIntoView({behavior: 'smooth', block: 'end'}), 60);
+      } else {
+        setTimeout(() => output.current?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50);
+      }
     } catch (e) {
       if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e instanceof Error ? e.message : 'Something went wrong. Please retry.');
     } finally { setBusy(false); }
@@ -149,6 +207,44 @@ export default function StudyTool({slug}: {slug: string}) {
   async function copy() {
     try { await navigator.clipboard.writeText(result!.answer); setCopied(true); }
     catch { setError('Copy is unavailable in this browser. Use Download notes instead.'); }
+  }
+
+  // Clears this course's dialogue only. The student's practice scores and
+  // study plan survive, which is why this is not /memory/clear.
+  async function clearConversation() {
+    setClearing(true);
+    try {
+      const response = await fetch('/api/modules/memory/dialogue/clear', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({student_id: student.current, subject, level, board}),
+      });
+      if (!response.ok) throw new Error('The conversation could not be cleared.');
+      setThread([]); setSaved([]); setResult(null); setFollowUp(''); setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The conversation could not be cleared.');
+    } finally { setClearing(false); }
+  }
+
+  // One definition of an answer's body, so a turn in the conversation shows
+  // exactly what the single-result panel shows: the persona note, the diagram,
+  // the figures, and the grounding badge that is the point of the product.
+  function answerBody(entry: Result) {
+    return <>
+      <div className="persona-result">
+        {entry.persona?.reason && <p>{entry.persona.applied ? `${entry.persona.name}: ` : ''}{entry.persona.reason}</p>}
+        {entry.persona?.sources && <details><summary>Teaching-style references (not factual sources)</summary>{entry.persona.sources.map((source, i) => <p key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>{source.origin === 'pasted' ? ' · User-supplied transcript' : ' · YouTube captions'}</p>)}</details>}
+      </div>
+      {entry.diagram && !entry.diagram.abstained && <DiagramView code={entry.diagram.mermaid} title={entry.title}/>}
+      {active === 'pyq' && entry.report
+        ? <PaperReport report={entry.report}/>
+        : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{toMath(entry.answer)}</ReactMarkdown></div>}
+      {entry.diagram && !entry.diagram.abstained && (entry.diagram.sources?.length ?? 0) > 0 && <details className="diagram-sources"><summary>Drawn from {entry.diagram.sources!.length} retrieved passage{entry.diagram.sources!.length === 1 ? '' : 's'}</summary><ul>{entry.diagram.sources!.map((src, i) => <li key={i}>[{i + 1}] {src.source} &middot; page {src.page}</li>)}</ul></details>}
+      {['ask', 'socratic', 'summary', 'diagram'].includes(active) &&
+        <FigureStrip query={entry.title} subject={entry.subject} level={entry.level || level}/>}
+      <GroundingBadge grounding={entry.grounding}/>
+      {entry.paper && <MockScore key={entry.paper.id} paper={entry.paper} studentId={studentId} subject={entry.subject} level={entry.level || level} board={entry.board || board} onSaved={() => setRevision(v => v + 1)}/>}
+      <p className="answer-footnote">Use the source references to check the explanation against your textbook.</p>
+    </>;
   }
 
   function download() {
@@ -220,7 +316,8 @@ export default function StudyTool({slug}: {slug: string}) {
 
       {error && <div role="alert" className="error-state"><WarningCircle size={21}/><div><strong>We couldn&rsquo;t complete that request.</strong><p>{error}</p><button className="text-button" onClick={() => {setError(''); document.getElementById('study-form')?.scrollIntoView();}}>Back to request</button></div></div>}
 
-      {result && <section className="answer-panel" ref={output} aria-label="Study response" aria-live="polite">
+      {/* The one-shot tools keep their single panel. */}
+      {!conversational && result && <section className="answer-panel" ref={output} aria-label="Study response" aria-live="polite">
         <header>
           <div><span className="answer-subject">{result.subject} / {result.tool}</span><h2>{result.title}</h2></div>
           <div className="answer-actions">
@@ -228,23 +325,64 @@ export default function StudyTool({slug}: {slug: string}) {
             <button onClick={download} aria-label="Download notes" title="Download notes"><DownloadSimple size={19}/></button>
           </div>
         </header>
-        <div className="persona-result">
-          {result.persona?.reason && <p>{result.persona.applied ? `${result.persona.name}: ` : ''}{result.persona.reason}</p>}
-          {result.persona?.sources && <details><summary>Teaching-style references (not factual sources)</summary>{result.persona.sources.map((source, i) => <p key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>{source.origin === 'pasted' ? ' · User-supplied transcript' : ' · YouTube captions'}</p>)}</details>}
-        </div>
-        {result.diagram && !result.diagram.abstained && <DiagramView code={result.diagram.mermaid} title={result.title}/>}
-        {active === 'pyq' && result.report
-          ? <PaperReport report={result.report}/>
-          : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{toMath(result.answer)}</ReactMarkdown></div>}
-        {result.diagram && !result.diagram.abstained && (result.diagram.sources?.length ?? 0) > 0 && <details className="diagram-sources"><summary>Drawn from {result.diagram.sources!.length} retrieved passage{result.diagram.sources!.length === 1 ? '' : 's'}</summary><ul>{result.diagram.sources!.map((src, i) => <li key={i}>[{i + 1}] {src.source} &middot; page {src.page}</li>)}</ul></details>}
-        {['ask', 'socratic', 'summary', 'diagram'].includes(active) &&
-          <FigureStrip query={result.title} subject={result.subject} level={result.level || level}/>}
-        <GroundingBadge grounding={result.grounding}/>
-        {result.paper && <MockScore key={result.paper.id} paper={result.paper} studentId={studentId} subject={result.subject} level={result.level || level} board={result.board || board} onSaved={() => setRevision(v => v + 1)}/>}
-        <p className="answer-footnote">Use the source references to check the explanation against your textbook.</p>
+        {answerBody(result)}
       </section>}
 
-      {!result && !busy && (active === 'ask' || active === 'socratic') && <section className="starters">
+      {/* Ask and Guided learning read as one continuing conversation. */}
+      {conversational && (saved.length > 0 || thread.length > 0) &&
+        <section className="conversation" ref={output} aria-label="Conversation" aria-live="polite">
+          <div className="conversation-heading">
+            <h2>Your conversation</h2>
+            <button className="text-button" disabled={busy || clearing} onClick={clearConversation}>
+              <Trash size={15}/>{clearing ? 'Clearing…' : 'Clear conversation'}
+            </button>
+          </div>
+          <p className="inline-note">
+            StudyMate remembers this thread, so you can ask a follow-up like &ldquo;why does that happen?&rdquo;
+            without repeating yourself. It is kept per subject, year and board, and expires with your other
+            saved records.
+          </p>
+
+          {/* Earlier exchanges, restored from the server as plain text. */}
+          {saved.map((turn, i) => <article key={`saved-${i}`} className={turn.role === 'user' ? 'turn turn-student' : 'turn turn-tutor'}>
+            <span className="turn-who">{turn.role === 'user' ? 'You' : 'StudyMate'}<small> · earlier</small></span>
+            {turn.role === 'user'
+              ? <p>{turn.message}</p>
+              : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{toMath(turn.message)}</ReactMarkdown></div>}
+          </article>)}
+
+          {/* This visit's exchanges, with their evidence intact. */}
+          {thread.map((entry, i) => <div key={`live-${i}`}>
+            <article className="turn turn-student">
+              <span className="turn-who">You</span>
+              <p>{entry.title}</p>
+            </article>
+            <article className="turn turn-tutor">
+              <span className="turn-who">StudyMate</span>
+              {answerBody(entry)}
+            </article>
+          </div>)}
+        </section>}
+
+      {/* The composer: where a follow-up is asked once a thread exists. */}
+      {conversational && (saved.length > 0 || thread.length > 0) && <div className="composer" ref={foot}>
+        <label htmlFor="follow-up">Ask a follow-up</label>
+        <textarea id="follow-up" value={followUp} disabled={busy} maxLength={4000} rows={3}
+          placeholder="For example, why does that happen? Or: explain step 3 again."
+          onChange={e => setFollowUp(e.target.value)}
+          onKeyDown={e => {
+            // Enter sends, Shift+Enter makes a new line — what a chat box does.
+            if (e.key === 'Enter' && !e.shiftKey && followUp.trim() && !busy) { e.preventDefault(); void run(followUp.trim()); }
+          }}/>
+        <div className="composer-actions">
+          <small>Enter sends · Shift + Enter for a new line</small>
+          <button className="primary-button" type="button" disabled={busy || !followUp.trim()} onClick={() => void run(followUp.trim())}>
+            {busy ? <><CircleNotch className="spinner" size={18}/>Working on it…</> : <>Send<ArrowRight size={17}/></>}
+          </button>
+        </div>
+      </div>}
+
+      {!result && !busy && !saved.length && !thread.length && (active === 'ask' || active === 'socratic') && <section className="starters">
         <h2>A starting point, if you need one</h2>
         <p>Questions drawn from the {subject} material already in your index.</p>
         <div className="starter-grid">
@@ -256,7 +394,7 @@ export default function StudyTool({slug}: {slug: string}) {
         </div>
       </section>}
 
-      {!result && !busy && <section className="how">
+      {!result && !busy && !saved.length && !thread.length && <section className="how">
         <h2>How your answer is built</h2>
         <div className="how-steps">
           <div className="how-step">
@@ -282,7 +420,7 @@ export default function StudyTool({slug}: {slug: string}) {
         <PersonaPanel subject={subject} selected={personaId} onSelect={setPersonaId} disabled={busy}/>
       </details>}
 
-      {history.length > 1 && <section className="recent">
+      {!conversational && history.length > 1 && <section className="recent">
         <div className="status-heading"><h2>This session</h2><button aria-label="Clear session results" title="Clear session results" onClick={() => {setHistory([]); setResult(null);}}><Trash size={16}/></button></div>
         {history.map((entry, i) => <button key={i} disabled={busy} onClick={() => {setResult(entry); setCopied(false);}}><span>{entry.title}</span><small>{entry.tool}</small></button>)}
       </section>}

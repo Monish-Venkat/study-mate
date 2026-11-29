@@ -66,6 +66,16 @@ explicit notice rather than confident nonsense.
 | `05-study-map-result.png` | A rendered mermaid concept map with its retrieved passages |
 | `08-practice-paper.png` | A validated practice paper: marks, Bloom levels, internal choice |
 
+## Conversation
+
+Ask and Guided learning hold a thread: a follow-up may say "that" or "it" and
+is answered against what came before.
+
+| File | What it shows |
+|---|---|
+| `10-conversation.png` | Three exchanges in one thread — "What is refraction of light?", then "Why does that happen?", then "Give me one everyday example of it." Each answer keeps its own sources and grounding badge, and the follow-up composer sits at the end |
+| `11-conversation-restored.png` | The same thread after a browser reload, marked "earlier" — the conversation is stored per subject, year and board, not held in the tab |
+
 ## Teaching styles (the YouTube personas)
 
 | File | What it shows |

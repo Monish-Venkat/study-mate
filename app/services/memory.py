@@ -46,6 +46,15 @@ class MemoryStore:
     def forget(self,student_id):
         with self.db() as db:db.execute('DELETE FROM records WHERE owner=?',(identity(student_id),))
 
+    def forget_dialogue(self,student_id,scope=''):
+        """Drop one course's conversation, keeping scores, plans and profile.
+
+        Starting a fresh conversation should not cost a student their recorded
+        practice scores or their study plan, which is what forget() does.
+        """
+        with self.db() as db:
+            db.execute('DELETE FROM records WHERE owner=? AND kind=? AND scope=?',(identity(student_id),'turn',scope))
+
     def aggregate(self):
         with self.db() as db:rows=db.execute("SELECT * FROM records WHERE kind IN ('event','score')").fetchall()
         return [(r['kind'],unseal(r['value'],r['owner']+r['kind']+r['scope'])) for r in rows]

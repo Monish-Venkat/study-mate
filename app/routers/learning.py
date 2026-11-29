@@ -33,3 +33,13 @@ def score(req:ScoreRequest):
 def clear(req:CourseRequest):
     memory.forget(req.student_id)
     return {'deleted':True}
+
+@router.post('/memory/dialogue/clear')
+def clear_dialogue(req:CourseRequest):
+    """Start a new conversation for one course without deleting anything else.
+
+    /memory/clear forgets the whole guest workspace, scores and study plan
+    included. Clearing a chat thread should not cost a student those.
+    """
+    memory.forget_dialogue(req.student_id,course_scope(req.subject,req.level,req.board))
+    return {'deleted':True}

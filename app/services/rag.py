@@ -183,12 +183,14 @@ async def _audit(answer, hits, grounding_result):
     note = caveat(report)
     return (answer + '\n\n' + note if note else answer), report
 
-async def run_ask(question, subject, level, board, chapter=None, persona_id=None, persona_result=None, dialogue_context="", retrieval_result=None, grounding_result=None, language='en'):
-    return await respond(f'{chapter or ""} {question}', subject, level, board, settings.LLM_MAIN_MODEL,
+async def run_ask(question, subject, level, board, chapter=None, persona_id=None, persona_result=None, dialogue_context="", retrieval_result=None, grounding_result=None, language='en', search_query=None):
+    # search_query is the follow-up rewritten to stand on its own. The prompt
+    # still receives the student's own words; only retrieval uses the rewrite.
+    return await respond(search_query or f'{chapter or ""} {question}', subject, level, board, settings.LLM_MAIN_MODEL,
                          lambda ctx: ask_prompt(ctx, question, board, level, subject), persona_id=persona_id, persona_result=persona_result, dialogue_context=dialogue_context, retrieval_result=retrieval_result, grounding_result=grounding_result, language=language)
 
-async def run_socratic(question, subject, level, board, chapter=None, persona_id=None, persona_result=None, dialogue_context="", retrieval_result=None, grounding_result=None, language='en'):
-    return await respond(f'{chapter or ""} {question}', subject, level, board, settings.LLM_SOCRATIC_MODEL,
+async def run_socratic(question, subject, level, board, chapter=None, persona_id=None, persona_result=None, dialogue_context="", retrieval_result=None, grounding_result=None, language='en', search_query=None):
+    return await respond(search_query or f'{chapter or ""} {question}', subject, level, board, settings.LLM_SOCRATIC_MODEL,
                          lambda ctx: socratic_prompt(ctx, question, board, level, subject), persona_id=persona_id, persona_result=persona_result, dialogue_context=dialogue_context, retrieval_result=retrieval_result, grounding_result=grounding_result, language=language)
 
 async def run_summary(chapter, subject, level, board, summary_type, persona_id=None, persona_result=None, dialogue_context="", retrieval_result=None, language='en'):

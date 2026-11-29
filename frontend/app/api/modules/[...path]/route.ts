@@ -1,5 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
-const allowed:Record<string,string[]>={'mock-paper/score':['POST'],planner:['POST'],profile:['POST'],scores:['POST'],'memory/clear':['POST'],'voice/transcribe':['POST'],'voice/speak':['POST'],'teacher/analytics':['GET'],'teacher/syllabus':['POST'],'teacher/questions':['POST'],'teacher/upload':['POST'],'figures/search':['GET'],'mock-paper/blueprint':['GET']};
+const allowed:Record<string,string[]>={'mock-paper/score':['POST'],planner:['POST'],profile:['POST'],scores:['POST'],'memory/clear':['POST'],'memory/dialogue/clear':['POST'],'voice/transcribe':['POST'],'voice/speak':['POST'],'teacher/analytics':['GET'],'teacher/syllabus':['POST'],'teacher/questions':['POST'],'teacher/upload':['POST'],'figures/search':['GET'],'mock-paper/blueprint':['GET']};
 // A figure id is the first 16 hex characters of the image's content hash.
 const FIGURE=/^figures\/[a-f0-9]{16}\.png$/;
 async function proxy(request:NextRequest,context:{params:Promise<{path:string[]}>}){

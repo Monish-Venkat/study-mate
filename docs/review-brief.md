@@ -117,6 +117,38 @@ panels were matched by position, which was no longer true. Panels are now
 grouped under the single caption the book actually gives them, with an honest
 line saying the book does not state which panel is which.
 
+## Follow-up questions: why a conversation is hard for a grounded tutor
+
+Ask and Guided learning hold a thread, and the interesting part is where it
+first broke. The dialogue was already stored and already went into the prompt,
+yet "Why does that happen?" still came back as *"I could not find supporting
+passages for this request"*.
+
+The failure was not in the model but one step earlier, in **retrieval**. A
+grounded tutor searches before it answers, and "why does that happen" shares no
+words with any passage about refraction — so nothing was retrieved, and the
+pipeline refused for want of evidence, exactly as designed. Putting the
+conversation in the prompt cannot help, because by then there is nothing to
+ground against.
+
+So a dependent follow-up is now rewritten into a standalone query before
+retrieval, using the conversation to resolve what "that" refers to. Two details
+worth stating:
+
+- the rewrite is **only** used for searching. The student's own wording still
+  reaches the prompt, so the answer addresses what was actually asked
+- self-contained questions skip the rewrite entirely, by a cheap test for
+  pronouns, length and continuation words. On a CPU-bound local model, not
+  paying for a second call on most turns matters. "Explain the principle of
+  superposition" needs no conversation; "Why?" does
+
+Conversations are kept per subject, year and board, so changing subject starts
+a new thread rather than carrying physics turns into a biology answer. Clearing
+a thread deletes that course's dialogue only — practice scores and the study
+plan survive, which is why it is not the existing "delete everything" control.
+Stored answers are also trimmed before they go into the prompt: ten full
+answers is most of a 3B model's working context spent restating itself.
+
 ## Two things to control on the day
 
 Generate the practice paper **before** the panel is watching: five to eight
