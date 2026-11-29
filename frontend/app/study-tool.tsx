@@ -79,6 +79,13 @@ function toMath(text: string): string {
   return dropUnmatched(dropUnmatched(converted, '$$'), '$');
 }
 
+// KaTeX renders a formula it cannot parse as the raw source in alarming red.
+// A local model writes the occasional malformed one — n_2^n_1 is a double
+// superscript KaTeX rejects — and red shouting at the student implies the
+// answer is broken when one formula is. The source still shows, so nothing is
+// hidden, but in the muted tone used for secondary text rather than an alarm.
+const KATEX = {errorColor: 'var(--muted)', throwOnError: false} as const;
+
 export default function StudyTool({slug}: {slug: string}) {
   const tool = bySlug(slug)!;
   const active = tool.id;
@@ -237,7 +244,7 @@ export default function StudyTool({slug}: {slug: string}) {
       {entry.diagram && !entry.diagram.abstained && <DiagramView code={entry.diagram.mermaid} title={entry.title}/>}
       {active === 'pyq' && entry.report
         ? <PaperReport report={entry.report}/>
-        : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{toMath(entry.answer)}</ReactMarkdown></div>}
+        : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, KATEX]]}>{toMath(entry.answer)}</ReactMarkdown></div>}
       {entry.diagram && !entry.diagram.abstained && (entry.diagram.sources?.length ?? 0) > 0 && <details className="diagram-sources"><summary>Drawn from {entry.diagram.sources!.length} retrieved passage{entry.diagram.sources!.length === 1 ? '' : 's'}</summary><ul>{entry.diagram.sources!.map((src, i) => <li key={i}>[{i + 1}] {src.source} &middot; page {src.page}</li>)}</ul></details>}
       {['ask', 'socratic', 'summary', 'diagram'].includes(active) &&
         <FigureStrip query={entry.title} subject={entry.subject} level={entry.level || level}/>}
@@ -348,7 +355,7 @@ export default function StudyTool({slug}: {slug: string}) {
             <span className="turn-who">{turn.role === 'user' ? 'You' : 'StudyMate'}<small> · earlier</small></span>
             {turn.role === 'user'
               ? <p>{turn.message}</p>
-              : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{toMath(turn.message)}</ReactMarkdown></div>}
+              : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, KATEX]]}>{toMath(turn.message)}</ReactMarkdown></div>}
           </article>)}
 
           {/* This visit's exchanges, with their evidence intact. */}

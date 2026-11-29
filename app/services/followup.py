@@ -57,9 +57,44 @@ def clean(raw: str) -> str:
     return text
 
 
+# Words a rewrite can share with the conversation without being about it.
+STOPWORDS = {
+    'what', 'why', 'how', 'when', 'where', 'which', 'who', 'does', 'did', 'do',
+    'is', 'are', 'was', 'were', 'the', 'a', 'an', 'and', 'or', 'of', 'in', 'on',
+    'for', 'to', 'from', 'with', 'that', 'this', 'it', 'its', 'explain', 'give',
+    'tell', 'show', 'about', 'student', 'question', 'simple', 'example', 'again',
+    'happen', 'happens', 'occur', 'occurs', 'me', 'my', 'you', 'your', 'can',
+}
+
+
+def _content(text: str) -> set:
+    return {w for w in WORD.findall((text or '').lower()) if len(w) > 3 and w not in STOPWORDS}
+
+
+def _on_topic(rewritten: str, conversation: str) -> bool:
+    """Does the rewrite still name what the conversation was about?
+
+    A rewrite is free to reword, but not to change the subject. One drifted
+    from a thread about refraction to wave superposition, and because it read
+    as a sensible query nothing downstream could tell: passages were retrieved,
+    they graded as relevant, and the student got a confident answer to a
+    question they had not asked. Sharing no content word with the conversation
+    is the signal that it wandered, and the fallback is reliable in that case.
+    """
+    topic = _content(conversation)
+    return not topic or bool(_content(rewritten) & topic)
+
+
 def _last_question(history) -> str:
     for turn in reversed(history or []):
         if turn.get('role') == 'user':
+            return turn.get('message', '')
+    return ''
+
+
+def _last_answer(history) -> str:
+    for turn in reversed(history or []):
+        if turn.get('role') == 'assistant':
             return turn.get('message', '')
     return ''
 
@@ -101,5 +136,8 @@ async def standalone_query(question: str, history) -> str:
     # A rewrite that lost the question, or answered it instead of rewriting it,
     # is worse than the honest fallback.
     if len(rewritten) < 3 or len(WORD.findall(rewritten.lower())) < 2:
+        return fallback(question, history)
+    # ...and so is one that changed the subject.
+    if not _on_topic(rewritten, f'{previous} {_last_answer(history)}'):
         return fallback(question, history)
     return rewritten
